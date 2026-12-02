@@ -651,6 +651,35 @@
     color: var(--muted);
   }
 
+  /* Space scene */
+  .galaxy {
+    position: fixed;
+    inset: -28%;
+    z-index: 0;
+    pointer-events: none;
+    background:
+      radial-gradient(42% 32% at 30% 42%, rgba(96, 68, 168, 0.26), transparent 70%),
+      radial-gradient(38% 28% at 72% 56%, rgba(32, 96, 168, 0.22), transparent 70%),
+      radial-gradient(30% 24% at 56% 34%, rgba(132, 78, 160, 0.16), transparent 70%),
+      radial-gradient(120% 100% at 50% 42%, transparent 42%, rgba(4, 8, 18, 0.5) 100%);
+    filter: blur(26px);
+    animation: galaxy-drift 110s ease-in-out infinite;
+  }
+
+  @keyframes galaxy-drift {
+    0%, 100% { transform: translate3d(0, 0, 0) rotate(0deg) scale(1.05); }
+    50% { transform: translate3d(-2.4%, 1.6%, 0) rotate(3.5deg) scale(1.1); }
+  }
+
+  .space {
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+  }
+
   /* Storm */
   .storm {
     position: fixed;
@@ -792,6 +821,28 @@
       radial-gradient(900px 620px at 50% 44%, #14305C 0%, rgba(20, 48, 92, 0) 62%),
       var(--bg);
     transition: opacity 0.6s ease, visibility 0.6s ease;
+  }
+
+  .intro::before {
+    content: "";
+    position: absolute;
+    inset: -40px;
+    z-index: 0;
+    pointer-events: none;
+    background-image:
+      radial-gradient(1.2px 1.2px at 22px 34px, rgba(255, 255, 255, 0.9), transparent 100%),
+      radial-gradient(1px 1px at 96px 148px, rgba(190, 214, 255, 0.7), transparent 100%),
+      radial-gradient(1.4px 1.4px at 178px 72px, rgba(255, 255, 255, 0.6), transparent 100%),
+      radial-gradient(1px 1px at 146px 210px, rgba(255, 226, 180, 0.5), transparent 100%),
+      radial-gradient(1px 1px at 44px 232px, rgba(190, 214, 255, 0.55), transparent 100%);
+    background-size: 240px 260px, 300px 320px, 220px 240px, 340px 360px, 280px 300px;
+    background-repeat: repeat;
+    opacity: 0.75;
+    animation: intro-stars 120s linear infinite;
+  }
+
+  @keyframes intro-stars {
+    to { transform: translate3d(-28px, 20px, 0); }
   }
   .intro.done {
     opacity: 0;
@@ -949,6 +1000,7 @@
     .intro-arcs,
     .intro-dashes,
     .intro-pulse,
+    .galaxy,
     .flash,
     .bolt { animation: none !important; }
   }
@@ -979,6 +1031,9 @@
     </button>
     <div class="intro-flash" aria-hidden="true"></div>
   </div>
+
+  <div class="galaxy" aria-hidden="true"></div>
+  <canvas class="space" id="space" aria-hidden="true"></canvas>
 
   <div class="storm" aria-hidden="true">
     <div class="flash"></div>
@@ -1282,6 +1337,93 @@
           if (event.key === "Enter" || event.key === " " || event.key === "Escape") {
             enterSite();
           }
+        });
+      }
+
+      var space = document.getElementById("space");
+      if (space && space.getContext) {
+        var sctx = space.getContext("2d");
+        var stars = [];
+        var spaceW = 0;
+        var spaceH = 0;
+        var starDpr = Math.min(window.devicePixelRatio || 1, 2);
+
+        var makeStars = function () {
+          stars = [];
+          var count = Math.max(70, Math.round((spaceW * spaceH) / 7000));
+          for (var i = 0; i < count; i++) {
+            var layer = 1 + Math.floor(Math.random() * 3);
+            stars.push({
+              x: Math.random() * spaceW,
+              y: Math.random() * spaceH,
+              r: (0.35 + Math.random() * 0.55) * (0.7 + layer * 0.35),
+              layer: layer,
+              alpha: 0.25 + Math.random() * 0.55,
+              phase: Math.random() * Math.PI * 2,
+              twinkle: 0.4 + Math.random() * 1.2,
+              tint: Math.random() < 0.75 ? "255, 255, 255" : (Math.random() < 0.5 ? "170, 205, 255" : "255, 226, 180")
+            });
+          }
+        };
+
+        var sizeSpace = function () {
+          spaceW = window.innerWidth;
+          spaceH = window.innerHeight;
+          space.width = Math.round(spaceW * starDpr);
+          space.height = Math.round(spaceH * starDpr);
+          sctx.setTransform(starDpr, 0, 0, starDpr, 0, 0);
+          makeStars();
+        };
+
+        var drawStars = function (t) {
+          sctx.clearRect(0, 0, spaceW, spaceH);
+          for (var i = 0; i < stars.length; i++) {
+            var s = stars[i];
+            var tw = reduceMotion ? 1 : (0.62 + 0.38 * Math.sin(t * 0.001 * s.twinkle + s.phase));
+            var a = s.alpha * tw;
+            sctx.beginPath();
+            sctx.fillStyle = "rgba(" + s.tint + ", " + a.toFixed(3) + ")";
+            sctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+            sctx.fill();
+            if (s.r > 1.15) {
+              sctx.beginPath();
+              sctx.fillStyle = "rgba(" + s.tint + ", " + (a * 0.16).toFixed(3) + ")";
+              sctx.arc(s.x, s.y, s.r * 3.2, 0, Math.PI * 2);
+              sctx.fill();
+            }
+          }
+        };
+
+        var lastFrame = 0;
+        var stepStars = function (t) {
+          var dt = Math.min(48, t - (lastFrame || t));
+          lastFrame = t;
+          var drift = dt / 16.67;
+          for (var i = 0; i < stars.length; i++) {
+            var s = stars[i];
+            s.x -= s.layer * 0.05 * drift;
+            s.y += s.layer * 0.045 * drift;
+            if (s.x < -6) s.x = spaceW + 6;
+            if (s.y > spaceH + 6) {
+              s.y = -6;
+              s.x = Math.random() * spaceW;
+            }
+          }
+          drawStars(t);
+          window.requestAnimationFrame(stepStars);
+        };
+
+        sizeSpace();
+        drawStars(0);
+        if (!reduceMotion) window.requestAnimationFrame(stepStars);
+
+        var spaceResizeTimer = null;
+        window.addEventListener("resize", function () {
+          window.clearTimeout(spaceResizeTimer);
+          spaceResizeTimer = window.setTimeout(function () {
+            sizeSpace();
+            if (reduceMotion) drawStars(0);
+          }, 180);
         });
       }
 
