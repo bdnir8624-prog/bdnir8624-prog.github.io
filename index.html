@@ -734,6 +734,26 @@
   .service { transition: transform 0.18s ease-out; }
   .work-item { transition: padding-left 0.4s cubic-bezier(0.16, 1, 0.3, 1), transform 0.18s ease-out; }
 
+  /* Whole-page 3D stage */
+  #main > section,
+  #main > .marquee {
+    transform-origin: 50% 50%;
+    backface-visibility: hidden;
+    will-change: transform;
+  }
+  .label,
+  .footer > span,
+  .tags .tag {
+    transform: translate3d(calc(var(--mx, 0) * 14px), calc(var(--my, 0) * 10px), 0);
+  }
+  .label,
+  .footer > span {
+    transition: transform 0.4s ease-out;
+  }
+  .tags .tag {
+    transition: transform 0.3s ease-out, color 0.25s ease, border-color 0.25s ease;
+  }
+
   /* Storm */
   .storm {
     position: fixed;
@@ -1404,9 +1424,12 @@
         var ripples = [];
         var pointerNX = 0;
         var pointerNY = 0;
+        var pointerActive = false;
+        var lastMoveAt = 0;
         var lastPointerX = null;
         var lastPointerY = null;
         var pointerTravel = 0;
+        var upTravel = 0;
         var lastRippleAt = 0;
         var spaceW = 0;
         var spaceH = 0;
@@ -1443,12 +1466,28 @@
           sctx.clearRect(0, 0, spaceW, spaceH);
           var ox = pointerNX * 18;
           var oy = pointerNY * 14;
+          var pushX = (pointerNX + 0.5) * spaceW;
+          var pushY = (pointerNY + 0.5) * spaceH;
+          var pushRadius = 150;
+          var pushRadius2 = pushRadius * pushRadius;
           for (var i = 0; i < stars.length; i++) {
             var s = stars[i];
             var tw = reduceMotion ? 1 : (0.62 + 0.38 * Math.sin(t * 0.001 * s.twinkle + s.phase));
             var a = s.alpha * tw;
             var sx = s.x + ox * s.layer;
             var sy = s.y + oy * s.layer;
+            if (pointerActive) {
+              var pdx = sx - pushX;
+              var pdy = sy - pushY;
+              var pd2 = pdx * pdx + pdy * pdy;
+              if (pd2 < pushRadius2) {
+                var pd = Math.sqrt(pd2) || 1;
+                var falloff = 1 - pd / pushRadius;
+                var shove = falloff * falloff * 34 * (0.45 + s.layer * 0.3);
+                sx += (pdx / pd) * shove;
+                sy += (pdy / pd) * shove;
+              }
+            }
             sctx.beginPath();
             sctx.fillStyle = "rgba(" + s.tint + ", " + a.toFixed(3) + ")";
             sctx.arc(sx, sy, s.r, 0, Math.PI * 2);
@@ -1472,7 +1511,27 @@
             sctx.lineWidth = 1;
             sctx.arc(rp.x, rp.y, rp.r * 0.62, 0, Math.PI * 2);
             sctx.stroke();
+            if (rp.boost > 1) {
+              sctx.beginPath();
+              sctx.strokeStyle = "rgba(210, 255, 170, " + (rp.a * 0.22).toFixed(3) + ")";
+              sctx.lineWidth = 1;
+              sctx.arc(rp.x, rp.y, rp.r * 1.28, 0, Math.PI * 2);
+              sctx.stroke();
+            }
           }
+        };
+
+        var pushRipple = function (x, y, boost) {
+          ripples.push({
+            x: x,
+            y: y,
+            r: 3,
+            max: (90 + Math.random() * 90) * boost,
+            a: Math.min(0.85, 0.55 * boost),
+            boost: boost,
+            decay: boost > 1 ? 0.988 : 0.982
+          });
+          if (ripples.length > 20) ripples.shift();
         };
 
         var lastFrame = 0;
@@ -1490,10 +1549,14 @@
               s.x = Math.random() * spaceW;
             }
           }
+          if (pointerActive && t - lastMoveAt > 480 && t - lastRippleAt > 850) {
+            pushRipple((pointerNX + 0.5) * spaceW, (pointerNY + 0.5) * spaceH, 0.95);
+            lastRippleAt = t;
+          }
           for (var j = ripples.length - 1; j >= 0; j--) {
             var rp = ripples[j];
-            rp.r += 2.3 * drift;
-            rp.a *= Math.pow(0.982, drift);
+            rp.r += 2.3 * drift * (rp.boost || 1);
+            rp.a *= Math.pow(rp.decay || 0.982, drift);
             if (rp.r > rp.max || rp.a < 0.03) ripples.splice(j, 1);
           }
           drawStars(t);
@@ -1509,22 +1572,38 @@
             if (e.pointerType === "touch") return;
             pointerNX = e.clientX / Math.max(1, spaceW) - 0.5;
             pointerNY = e.clientY / Math.max(1, spaceH) - 0.5;
+            pointerActive = true;
             if (lastPointerX === null) {
               lastPointerX = e.clientX;
               lastPointerY = e.clientY;
               return;
             }
-            pointerTravel += Math.abs(e.clientX - lastPointerX) + Math.abs(e.clientY - lastPointerY);
+            var dx = e.clientX - lastPointerX;
+            var dy = e.clientY - lastPointerY;
             lastPointerX = e.clientX;
             lastPointerY = e.clientY;
             var now = performance.now();
-            if (pointerTravel > 90 && now - lastRippleAt > 70) {
-              pointerTravel = 0;
-              lastRippleAt = now;
-              ripples.push({ x: e.clientX, y: e.clientY, r: 3, max: 90 + Math.random() * 90, a: 0.5 });
-              if (ripples.length > 16) ripples.shift();
+            lastMoveAt = now;
+            pointerTravel += Math.abs(dx) + Math.abs(dy);
+            if (dy < 0) upTravel += -dy;
+            else upTravel = Math.max(0, upTravel - dy * 0.8);
+            if (now - lastRippleAt > 60) {
+              if (upTravel > 40) {
+                pushRipple(e.clientX, e.clientY, 1.3);
+                upTravel = 0;
+                pointerTravel = 0;
+                lastRippleAt = now;
+              } else if (pointerTravel > 70) {
+                pushRipple(e.clientX, e.clientY, 1);
+                pointerTravel = 0;
+                lastRippleAt = now;
+              }
             }
           }, { passive: true });
+
+          window.addEventListener("pointerleave", function () {
+            pointerActive = false;
+          });
         }
 
         var spaceResizeTimer = null;
@@ -1599,6 +1678,9 @@
           var nx = e.clientX / Math.max(1, window.innerWidth) - 0.5;
           var ny = e.clientY / Math.max(1, window.innerHeight) - 0.5;
 
+          document.documentElement.style.setProperty("--mx", nx.toFixed(4));
+          document.documentElement.style.setProperty("--my", ny.toFixed(4));
+
           if (heroArtSvg) {
             heroArtSvg.style.transform = "rotateX(" + (ny * -10).toFixed(2) + "deg) rotateY(" + (nx * 12).toFixed(2) + "deg)";
           }
@@ -1625,6 +1707,49 @@
             card.style.transform = "";
           });
         });
+      }
+
+      if (!reduceMotion) {
+        var mainEl = document.getElementById("main");
+        var depthSections = mainEl ? Array.prototype.slice.call(mainEl.querySelectorAll(":scope > section, :scope > .marquee")) : [];
+        if (depthSections.length) {
+          var depthVals = depthSections.map(function () { return { rx: 0, tz: 0, sc: 1 }; });
+          var depthTargets = depthSections.map(function () { return { rx: 0, tz: 0, sc: 1 }; });
+          var depthRaf = null;
+
+          var measureDepth = function () {
+            var vh = window.innerHeight || 1;
+            var scrollY = window.pageYOffset || document.documentElement.scrollTop || 0;
+            var baseTop = mainEl.offsetTop || 0;
+            depthSections.forEach(function (el, i) {
+              var centerY = baseTop + el.offsetTop + el.offsetHeight / 2;
+              var n = (centerY - scrollY - vh / 2) / (vh * 0.72);
+              n = Math.max(-1.4, Math.min(1.4, n));
+              depthTargets[i].rx = -n * 4.2;
+              depthTargets[i].tz = -Math.abs(n) * 22;
+              depthTargets[i].sc = 1 - Math.abs(n) * 0.012;
+            });
+            if (!depthRaf) depthRaf = window.requestAnimationFrame(depthStep);
+          };
+
+          var depthStep = function () {
+            var moving = false;
+            depthSections.forEach(function (el, i) {
+              var v = depthVals[i];
+              var t = depthTargets[i];
+              v.rx += (t.rx - v.rx) * 0.12;
+              v.tz += (t.tz - v.tz) * 0.12;
+              v.sc += (t.sc - v.sc) * 0.12;
+              if (Math.abs(t.rx - v.rx) > 0.01 || Math.abs(t.tz - v.tz) > 0.2 || Math.abs(t.sc - v.sc) > 0.0004) moving = true;
+              el.style.transform = "perspective(1300px) translate3d(0, 0, " + v.tz.toFixed(2) + "px) rotateX(" + v.rx.toFixed(2) + "deg) scale(" + v.sc.toFixed(4) + ")";
+            });
+            depthRaf = moving ? window.requestAnimationFrame(depthStep) : null;
+          };
+
+          measureDepth();
+          window.addEventListener("scroll", measureDepth, { passive: true });
+          window.addEventListener("resize", measureDepth, { passive: true });
+        }
       }
 
       var items = document.querySelectorAll("[data-reveal]");
