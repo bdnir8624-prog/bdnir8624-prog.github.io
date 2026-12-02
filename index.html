@@ -680,6 +680,60 @@
     pointer-events: none;
   }
 
+  /* Custom cursor */
+  .cursor-dot,
+  .cursor-ring {
+    position: fixed;
+    top: 0;
+    left: 0;
+    z-index: 120;
+    border-radius: 50%;
+    pointer-events: none;
+    opacity: 0;
+  }
+
+  .cursor-dot {
+    width: 6px;
+    height: 6px;
+    margin: -3px 0 0 -3px;
+    background: #EAF0FF;
+    box-shadow: 0 0 10px rgba(234, 240, 255, 0.85);
+    transition: opacity 0.3s ease;
+  }
+
+  .cursor-ring {
+    width: 34px;
+    height: 34px;
+    margin: -17px 0 0 -17px;
+    border: 1px solid rgba(143, 184, 255, 0.65);
+    transition: width 0.22s ease, height 0.22s ease, margin 0.22s ease,
+                border-color 0.22s ease, background-color 0.22s ease, opacity 0.3s ease;
+  }
+
+  .cursor-ring.is-hover {
+    width: 58px;
+    height: 58px;
+    margin: -29px 0 0 -29px;
+    border-color: rgba(155, 226, 75, 0.85);
+    background: rgba(155, 226, 75, 0.06);
+  }
+
+  .cursor-ring.is-down {
+    width: 24px;
+    height: 24px;
+    margin: -12px 0 0 -12px;
+  }
+
+  html.custom-cursor,
+  html.custom-cursor * { cursor: none !important; }
+
+  /* 3D depth */
+  .hero-copy { transition: transform 0.3s ease-out; }
+  .hero-art { perspective: 900px; }
+  .hero-art svg { transition: transform 0.2s ease-out; transform-style: preserve-3d; }
+  .service { transition: transform 0.18s ease-out; }
+  .work-item { transition: padding-left 0.4s cubic-bezier(0.16, 1, 0.3, 1), transform 0.18s ease-out; }
+
   /* Storm */
   .storm {
     position: fixed;
@@ -817,6 +871,7 @@
     z-index: 70;
     display: grid;
     place-items: center;
+    perspective: 1400px;
     background:
       radial-gradient(900px 620px at 50% 44%, #14305C 0%, rgba(20, 48, 92, 0) 62%),
       var(--bg);
@@ -1034,6 +1089,8 @@
 
   <div class="galaxy" aria-hidden="true"></div>
   <canvas class="space" id="space" aria-hidden="true"></canvas>
+  <div class="cursor-dot" aria-hidden="true"></div>
+  <div class="cursor-ring" aria-hidden="true"></div>
 
   <div class="storm" aria-hidden="true">
     <div class="flash"></div>
@@ -1344,6 +1401,13 @@
       if (space && space.getContext) {
         var sctx = space.getContext("2d");
         var stars = [];
+        var ripples = [];
+        var pointerNX = 0;
+        var pointerNY = 0;
+        var lastPointerX = null;
+        var lastPointerY = null;
+        var pointerTravel = 0;
+        var lastRippleAt = 0;
         var spaceW = 0;
         var spaceH = 0;
         var starDpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -1377,20 +1441,37 @@
 
         var drawStars = function (t) {
           sctx.clearRect(0, 0, spaceW, spaceH);
+          var ox = pointerNX * 18;
+          var oy = pointerNY * 14;
           for (var i = 0; i < stars.length; i++) {
             var s = stars[i];
             var tw = reduceMotion ? 1 : (0.62 + 0.38 * Math.sin(t * 0.001 * s.twinkle + s.phase));
             var a = s.alpha * tw;
+            var sx = s.x + ox * s.layer;
+            var sy = s.y + oy * s.layer;
             sctx.beginPath();
             sctx.fillStyle = "rgba(" + s.tint + ", " + a.toFixed(3) + ")";
-            sctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+            sctx.arc(sx, sy, s.r, 0, Math.PI * 2);
             sctx.fill();
             if (s.r > 1.15) {
               sctx.beginPath();
               sctx.fillStyle = "rgba(" + s.tint + ", " + (a * 0.16).toFixed(3) + ")";
-              sctx.arc(s.x, s.y, s.r * 3.2, 0, Math.PI * 2);
+              sctx.arc(sx, sy, s.r * 3.2, 0, Math.PI * 2);
               sctx.fill();
             }
+          }
+          for (var j = 0; j < ripples.length; j++) {
+            var rp = ripples[j];
+            sctx.beginPath();
+            sctx.strokeStyle = "rgba(150, 195, 255, " + rp.a.toFixed(3) + ")";
+            sctx.lineWidth = 1.2;
+            sctx.arc(rp.x, rp.y, rp.r, 0, Math.PI * 2);
+            sctx.stroke();
+            sctx.beginPath();
+            sctx.strokeStyle = "rgba(155, 226, 75, " + (rp.a * 0.35).toFixed(3) + ")";
+            sctx.lineWidth = 1;
+            sctx.arc(rp.x, rp.y, rp.r * 0.62, 0, Math.PI * 2);
+            sctx.stroke();
           }
         };
 
@@ -1409,13 +1490,42 @@
               s.x = Math.random() * spaceW;
             }
           }
+          for (var j = ripples.length - 1; j >= 0; j--) {
+            var rp = ripples[j];
+            rp.r += 2.3 * drift;
+            rp.a *= Math.pow(0.982, drift);
+            if (rp.r > rp.max || rp.a < 0.03) ripples.splice(j, 1);
+          }
           drawStars(t);
           window.requestAnimationFrame(stepStars);
         };
 
         sizeSpace();
         drawStars(0);
-        if (!reduceMotion) window.requestAnimationFrame(stepStars);
+        if (!reduceMotion) {
+          window.requestAnimationFrame(stepStars);
+
+          window.addEventListener("pointermove", function (e) {
+            if (e.pointerType === "touch") return;
+            pointerNX = e.clientX / Math.max(1, spaceW) - 0.5;
+            pointerNY = e.clientY / Math.max(1, spaceH) - 0.5;
+            if (lastPointerX === null) {
+              lastPointerX = e.clientX;
+              lastPointerY = e.clientY;
+              return;
+            }
+            pointerTravel += Math.abs(e.clientX - lastPointerX) + Math.abs(e.clientY - lastPointerY);
+            lastPointerX = e.clientX;
+            lastPointerY = e.clientY;
+            var now = performance.now();
+            if (pointerTravel > 90 && now - lastRippleAt > 70) {
+              pointerTravel = 0;
+              lastRippleAt = now;
+              ripples.push({ x: e.clientX, y: e.clientY, r: 3, max: 90 + Math.random() * 90, a: 0.5 });
+              if (ripples.length > 16) ripples.shift();
+            }
+          }, { passive: true });
+        }
 
         var spaceResizeTimer = null;
         window.addEventListener("resize", function () {
@@ -1424,6 +1534,96 @@
             sizeSpace();
             if (reduceMotion) drawStars(0);
           }, 180);
+        });
+      }
+
+      var finePointer = window.matchMedia("(hover: hover) and (pointer: fine)").matches;
+      var cursorDotEl = document.querySelector(".cursor-dot");
+      var cursorRingEl = document.querySelector(".cursor-ring");
+
+      if (finePointer && cursorDotEl && cursorRingEl) {
+        var pointerPos = { x: window.innerWidth / 2, y: window.innerHeight / 2 };
+        var ringPos = { x: pointerPos.x, y: pointerPos.y };
+        var cursorShown = false;
+
+        var showCursor = function (v) {
+          if (cursorShown === v) return;
+          cursorShown = v;
+          cursorDotEl.style.opacity = v ? "1" : "0";
+          cursorRingEl.style.opacity = v ? "1" : "0";
+        };
+
+        window.addEventListener("pointermove", function (e) {
+          if (e.pointerType === "touch") return;
+          if (!cursorShown) {
+            document.documentElement.classList.add("custom-cursor");
+          }
+          pointerPos.x = e.clientX;
+          pointerPos.y = e.clientY;
+          showCursor(true);
+        }, { passive: true });
+
+        document.addEventListener("mouseleave", function () { showCursor(false); });
+        document.addEventListener("mouseenter", function () { showCursor(true); });
+        document.addEventListener("mousedown", function () { cursorRingEl.classList.add("is-down"); });
+        document.addEventListener("mouseup", function () { cursorRingEl.classList.remove("is-down"); });
+
+        var hoverTargets = "a, button, [role='button'], .service, .work-item, .tag";
+        document.addEventListener("mouseover", function (e) {
+          if (e.target.closest && e.target.closest(hoverTargets)) {
+            cursorRingEl.classList.add("is-hover");
+          }
+        });
+        document.addEventListener("mouseout", function (e) {
+          var from = e.target.closest ? e.target.closest(hoverTargets) : null;
+          var to = e.relatedTarget && e.relatedTarget.closest ? e.relatedTarget.closest(hoverTargets) : null;
+          if (from && from !== to) cursorRingEl.classList.remove("is-hover");
+        });
+
+        var cursorLoop = function () {
+          ringPos.x += (pointerPos.x - ringPos.x) * 0.18;
+          ringPos.y += (pointerPos.y - ringPos.y) * 0.18;
+          cursorDotEl.style.transform = "translate3d(" + pointerPos.x + "px, " + pointerPos.y + "px, 0)";
+          cursorRingEl.style.transform = "translate3d(" + ringPos.x.toFixed(2) + "px, " + ringPos.y.toFixed(2) + "px, 0)";
+          window.requestAnimationFrame(cursorLoop);
+        };
+        cursorLoop();
+      }
+
+      if (finePointer && !reduceMotion) {
+        var heroCopyEl = document.querySelector(".hero-copy");
+        var heroArtSvg = document.querySelector(".hero-art svg");
+
+        window.addEventListener("pointermove", function (e) {
+          if (e.pointerType === "touch") return;
+          var nx = e.clientX / Math.max(1, window.innerWidth) - 0.5;
+          var ny = e.clientY / Math.max(1, window.innerHeight) - 0.5;
+
+          if (heroArtSvg) {
+            heroArtSvg.style.transform = "rotateX(" + (ny * -10).toFixed(2) + "deg) rotateY(" + (nx * 12).toFixed(2) + "deg)";
+          }
+          if (heroCopyEl) {
+            heroCopyEl.style.transform = "translate3d(" + (nx * -10).toFixed(2) + "px, " + (ny * -8).toFixed(2) + "px, 0)";
+          }
+          var introNow = document.getElementById("intro");
+          if (introNow) {
+            var introArtNow = introNow.querySelector(".intro-art");
+            if (introArtNow) {
+              introArtNow.style.transform = "rotateX(" + (ny * -8).toFixed(2) + "deg) rotateY(" + (nx * 10).toFixed(2) + "deg)";
+            }
+          }
+        }, { passive: true });
+
+        document.querySelectorAll(".service, .work-item").forEach(function (card) {
+          card.addEventListener("pointermove", function (e) {
+            var rect = card.getBoundingClientRect();
+            var px = (e.clientX - rect.left) / rect.width - 0.5;
+            var py = (e.clientY - rect.top) / rect.height - 0.5;
+            card.style.transform = "perspective(700px) rotateX(" + (py * -6).toFixed(2) + "deg) rotateY(" + (px * 8).toFixed(2) + "deg)";
+          });
+          card.addEventListener("pointerleave", function () {
+            card.style.transform = "";
+          });
         });
       }
 
